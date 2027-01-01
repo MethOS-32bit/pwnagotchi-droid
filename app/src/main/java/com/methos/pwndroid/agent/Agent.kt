@@ -84,7 +84,9 @@ class Agent(
      * haven't worked yet this session. (Replace with a model for real RL.)
      */
     private fun chooseTarget(aps: List<AccessPoint>): AccessPoint? {
-        focusBssid?.let { f -> return aps.firstOrNull { it.bssid == f } }
+        // Pinned AP wins IF it's currently visible; if it's dropped out of range,
+        // fall back to roaming so the loop keeps working instead of spinning.
+        focusBssid?.let { f -> aps.firstOrNull { it.bssid == f }?.let { return it } }
         return aps.filter { it.bssid !in visited && it.bssid.isNotBlank() }
             .maxByOrNull { it.rssi }
     }
