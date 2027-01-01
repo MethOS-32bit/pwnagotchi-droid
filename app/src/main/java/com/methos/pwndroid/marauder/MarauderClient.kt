@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
  * Marauder's CLI wording and output format vary between firmware builds (v8, C5, etc).
  * The command strings and regexes below match common builds but are the FIRST thing
  * to verify against YOUR Biscuit's actual serial output. Hook a terminal to the device,
- * run each command by hand, and adjust [LINE_AP] / [LINE_STA] to fit what you see.
+ * run each command by hand, and adjust [tryParseAp] to fit what you see.
  */
 class MarauderClient(
     private val serial: SerialTransport,
@@ -99,17 +99,51 @@ class MarauderClient(
             _status.value = line.removePrefix("!ERR ").trim()
             return
         }
-        LINE_AP.find(line)?.let { m ->
-            val ap = AccessPoint(
-                index = m.groupValues[1].toInt(),
-                ssid = m.groupValues[2].ifBlank { "<hidden>" },
-                rssi = m.groupValues[3].toIntOrNull() ?: 0,
-                bssid = m.groupValues[4],
-                channel = m.groupValues[5].toIntOrNull() ?: 0,
-            )
-            upsertAp(ap)
+        tryParseAp(line)?.let { upsertAp(it) }
+        // Station parsing omitted from the skeleton; parse it the same manual way.
+    }
+
+    /**
+     * Parse an AP line WITHOUT a compiled regex. Android's ICU regex engine is
+     * fussy, and a bad pattern in a companion `val` crashes the app at launch,
+     * so we tokenize by hand. Expected shape: "0: MyWifi (-53) [AA:BB:..:FF] 6".
+     * Anything that doesn't fit returns null and is ignored.
+     */
+    private fun tryParseAp(line: String): AccessPoint? = try {
+        val sep = line.indexOfFirst { it == ':' || it == '.' }
+        val index = if (sep > 0) line.substring(0, sep).trim().toIntOrNull() else null
+        if (index == null) null
+        else {
+            val paren = line.indexOf('(')
+            val parenEnd = line.indexOf(')', paren + 1)
+            val rssi = if (paren in 0 until parenEnd)
+                line.substring(paren + 1, parenEnd).trim().toIntOrNull() ?: 0 else 0
+            val lb = line.indexOf('[')
+            val rb = line.indexOf(']', lb + 1)
+            val bssid = if (lb >= 0 && rb > lb) line.substring(lb + 1, rb).trim()
+                        else findMac(line)
+            if (bssid == null) null
+            else {
+                val ssid = if (paren > sep && sep >= 0)
+                    line.substring(sep + 1, paren).trim().ifBlank { "<hidden>" } else "<hidden>"
+                val channel = line.trim().split(' ', '\t', '\n')
+                    .lastOrNull { it.isNotEmpty() && it.all(Char::isDigit) }
+                    ?.toIntOrNull() ?: 0
+                AccessPoint(index, ssid, bssid, channel, rssi)
+            }
         }
-        // Station parsing omitted from the skeleton; add LINE_STA the same way.
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Find a MAC-shaped token (17 chars, five colons, hex) without regex. */
+    private fun findMac(s: String): String? {
+        for (tok in s.split(' ', '\t', '[', ']', '\n')) {
+            val t = tok.trim()
+            if (t.length == 17 && t.count { it == ':' } == 5 &&
+                t.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' }) return t
+        }
+        return null
     }
 
     private fun upsertAp(ap: AccessPoint) {
@@ -117,14 +151,5 @@ class MarauderClient(
         val at = current.indexOfFirst { it.index == ap.index }
         if (at >= 0) current[at] = ap else current.add(ap)
         _aps.value = current.sortedByDescending { it.rssi }
-    }
-
-    companion object {
-        // Example match: "0: MyWifi (-53) [AA:BB:CC:DD:EE:FF] 6"
-        // index:   ^^                                         channel
-        //        ssid   rssi            bssid
-        private val LINE_AP = Regex(
-            """^\s*(\d+)\s*[:.]\s*(.*?)\s*\(\s*(-?\d+)\s*\)\s*\[?([0-9A-Fa-f:]{17})\]?\s*(\d+)?"""
-        )
     }
 }

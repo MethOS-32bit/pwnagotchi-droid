@@ -95,10 +95,10 @@ Marauder's command wording and serial output differ between firmware builds
 (v8, C5, etc). Before trusting the parser:
 1. Connect a serial terminal to the Biscuit at 115200 baud.
 2. Run `scanap`, `list -a`, `stopscan`, `select -a 0`, `sniffpwn`, `attack -t deauth`.
-3. Match `MarauderClient.LINE_AP` (and add `LINE_STA`) to the real output you see.
+3. Adjust `MarauderClient.tryParseAp` (manual tokenizer, no regex) to the real output.
 
 ## Roadmap / next steps
-- Station parsing + client-targeted deauth (add `LINE_STA` to `MarauderClient`).
+- Station parsing + client-targeted deauth (parse it the same manual way).
 - Deepen `PcapManager`: full pcap record walk, reliable BSSID, dedupe by AP.
 - Channel hopping / 5 GHz handling for C5 nodes.
 - Persist sessions; port the A2C model to TF-Lite if you want real RL.
