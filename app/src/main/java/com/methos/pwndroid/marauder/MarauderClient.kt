@@ -28,6 +28,15 @@ class MarauderClient(
     private val _status = MutableStateFlow("booting…")
     val status: StateFlow<String> = _status.asStateFlow()
 
+    /** Live EAPOL frames seen (from DATA:STATS) — handshake material, no files needed. */
+    private val _eapol = MutableStateFlow(0)
+    val eapol: StateFlow<Int> = _eapol.asStateFlow()
+
+    /** Nearby Pwnagotchi peers detected (from DATA:PWN) — "friends". */
+    private val friendMacs = mutableSetOf<String>()
+    private val _friends = MutableStateFlow(0)
+    val friends: StateFlow<Int> = _friends.asStateFlow()
+
     /** Raw console: everything sent (>> …) and received, for probing the device. */
     private val _console = MutableStateFlow<List<String>>(emptyList())
     val console: StateFlow<List<String>> = _console.asStateFlow()
@@ -58,10 +67,20 @@ class MarauderClient(
         send("CMD:stopscan:")
     }
 
-    /** Capture EAPOL handshakes to SD (streams DATA:PWN). */
-    suspend fun sniffHandshakes() {
+    /**
+     * Monitor packet counters (streams DATA:STATS incl. a live EAPOL counter).
+     * This is the closest live "capture activity" signal over BLE; the actual
+     * handshake PCAPs are written to the Biscuit's SD card (pull via Load loot).
+     */
+    suspend fun monitor() {
         _mode.value = Mode.SNIFFING
-        _status.value = "sniffing handshakes"
+        _status.value = "monitoring (EAPOL)"
+        send("CMD:packetcount:")
+    }
+
+    /** Detect nearby Pwnagotchi peers (streams DATA:PWN). Not handshake capture. */
+    suspend fun detectPwnagotchi() {
+        _status.value = "looking for friends"
         send("CMD:sniffpwn:")
     }
 
@@ -97,6 +116,8 @@ class MarauderClient(
             line.startsWith("!STATUS ") -> _status.value = line.removePrefix("!STATUS ").trim()
             line.startsWith("!ERR") -> { _mode.value = Mode.ERROR; _status.value = line.removePrefix("!ERR ").trim() }
             line.startsWith("DATA:AP:") -> parseAp(line.removePrefix("DATA:AP:"))?.let { upsertAp(it) }
+            line.startsWith("DATA:STATS:") -> parseStats(line.removePrefix("DATA:STATS:"))
+            line.startsWith("DATA:PWN:") -> parsePwn(line.removePrefix("DATA:PWN:"))
             line.startsWith("STATUS:") -> handleStatus(line.removePrefix("STATUS:"))
             line.startsWith("ERROR") -> { _mode.value = Mode.ERROR; _status.value = line }
             // RSP / DATA:STA / DATA:PWN / TIME etc. are shown in the console only (for now)
@@ -131,6 +152,21 @@ class MarauderClient(
         val ssid = f.subList(0, f.size - 4).joinToString(",").ifBlank { "<hidden>" }
         val existing = _aps.value.firstOrNull { it.bssid == bssid }?.index
         return AccessPoint(existing ?: _aps.value.size, ssid, bssid, channel, rssi)
+    }
+
+    /** "Beacons,Probes,Deauths,Data,EAPOL,MinRSSI,MaxRSSI" — we want the EAPOL field. */
+    private fun parseStats(body: String) {
+        val f = body.split(",")
+        if (f.size >= 5) f[4].trim().toIntOrNull()?.let { _eapol.value = it }
+    }
+
+    /** "Name,MAC,Channel,RSSI,Identity,Pwnd" — a detected Pwnagotchi peer. */
+    private fun parsePwn(body: String) {
+        val f = body.split(",")
+        if (f.size >= 2) {
+            friendMacs.add(f[1].trim())
+            _friends.value = friendMacs.size
+        }
     }
 
     private fun upsertAp(ap: AccessPoint) {

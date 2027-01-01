@@ -63,7 +63,7 @@ class Agent(
                 continue
             }
 
-            marauder.sniffHandshakes()
+            marauder.monitor()
 
             if (aggressive) {
                 // Deauth the target to knock clients off; the sniffer above

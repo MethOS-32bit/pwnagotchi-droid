@@ -64,6 +64,8 @@ fun FaceScreen(
     val loot by vm.loot.collectAsStateWithLifecycle()
     val tick by vm.tick.collectAsStateWithLifecycle()
     val since by vm.connectedSince.collectAsStateWithLifecycle()
+    val eapol by vm.eapol.collectAsStateWithLifecycle()
+    val friends by vm.friends.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize().background(INK)) {
 
@@ -77,7 +79,7 @@ fun FaceScreen(
         ) {
             // Top status bar
             Text(
-                "CH --   APS ${aps.size}   UP ${uptime(since)}",
+                "APS ${aps.size}   EAPOL $eapol   UP ${uptime(since)}",
                 color = INK, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
             )
             Spacer(Modifier.padding(2.dp))
@@ -107,7 +109,7 @@ fun FaceScreen(
             Divider(color = INK, thickness = 1.dp)
             Spacer(Modifier.padding(2.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("PWND ${loot.size}", color = INK,
+                Text("PWND ${loot.size}   FRIEND $friends", color = INK,
                     fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                 Text(mode.name.lowercase(), color = INK,
                     fontFamily = FontFamily.Monospace, fontSize = 13.sp)

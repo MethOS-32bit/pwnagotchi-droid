@@ -34,6 +34,8 @@ class PwnViewModel(private val appContext: Context) : ViewModel() {
     val running = agent.running
     val epoch = agent.epoch
     val console = marauder.console
+    val eapol = marauder.eapol
+    val friends = marauder.friends
 
     val aggressive = MutableStateFlow(false)
     val useBle = MutableStateFlow(false)
