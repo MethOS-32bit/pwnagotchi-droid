@@ -92,7 +92,16 @@ Two data paths, and they're different:
   reader. `PcapManager` (roadmap) indexes those files into a loot list.
   Treat serial file-pull as a nice-to-have that depends on your firmware build.
 
-## First thing to verify: the CLI dialect
+## Protocol: the Biscuit BLE/serial line protocol
+Per the Biscuit-Wiki GATT + Commands reference, the device speaks text lines
+`TYPE:SUBTYPE:PAYLOAD\n`. `MarauderClient` now implements this:
+- send   `CMD:scanap:` / `CMD:stopscan:` / `CMD:sniffpwn:` /
+  `CMD:attack:type=deauth,mode=targeted,targets=<bssid>`
+- receive `DATA:AP:SSID,BSSID,Channel,RSSI,Security`, `STATUS:1:Ready` (done),
+  `STATUS:6` (scan complete), `RSP:…`, `ERROR:…`
+- BLE service `4fafc201-…914b`, command char `…26a8`, response notify `…26a9`.
+
+## Legacy note: the old Marauder CLI dialect
 Marauder's command wording and serial output differ between firmware builds
 (v8, C5, etc). Before trusting the parser:
 1. Connect a serial terminal to the Biscuit at 115200 baud.

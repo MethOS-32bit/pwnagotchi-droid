@@ -8,14 +8,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Wraps the ESP32 Marauder serial CLI in typed calls and parses its text output
- * into [AccessPoint] / [Station] / [Loot] objects.
+ * Speaks the Biscuit BLE/serial line protocol (codehedge Biscuit-Wiki, GATT +
+ * Commands reference). Messages are text, line-oriented, `TYPE:SUBTYPE:PAYLOAD\n`:
+ *   - we WRITE   `CMD:…` lines to the Command characteristic
+ *   - we RECEIVE `RSP / STATUS / DATA / ERROR / TIME` lines on the Response notify
  *
- * NOTE ON COMMANDS & PARSING:
- * Marauder's CLI wording and output format vary between firmware builds (v8, C5, etc).
- * The command strings and regexes below match common builds but are the FIRST thing
- * to verify against YOUR Biscuit's actual serial output. Hook a terminal to the device,
- * run each command by hand, and adjust [tryParseAp] to fit what you see.
+ * Authorized testing only for attack commands — networks you own or may test.
  */
 class MarauderClient(
     private val serial: SerialTransport,
@@ -39,136 +37,103 @@ class MarauderClient(
         _console.value = if (next.size > 200) next.takeLast(200) else next
     }
 
-    /** Send an arbitrary command typed by the user (for reverse-engineering BLE). */
+    init {
+        scope.launch { serial.lines.collect { onLine(it) } }
+    }
+
+    // ---- Commands (Biscuit CMD: protocol) ----------------------------------
+
+    suspend fun scanAps() {
+        _aps.value = emptyList()
+        _mode.value = Mode.SCANNING
+        _status.value = "scanning APs"
+        send("CMD:scanap:")
+    }
+
+    suspend fun scanStations() { _status.value = "scanning stations"; send("CMD:scansta:") }
+
+    suspend fun stop() {
+        _mode.value = Mode.IDLE
+        _status.value = "idle"
+        send("CMD:stopscan:")
+    }
+
+    /** Capture EAPOL handshakes to SD (streams DATA:PWN). */
+    suspend fun sniffHandshakes() {
+        _mode.value = Mode.SNIFFING
+        _status.value = "sniffing handshakes"
+        send("CMD:sniffpwn:")
+    }
+
+    /**
+     * Targeted deauth against one or more BSSIDs (max 25).
+     * AUTHORIZED TESTING ONLY. Paired with a sniffer to catch the reconnect.
+     */
+    suspend fun deauth(vararg bssids: String) {
+        if (bssids.isEmpty()) return
+        _mode.value = Mode.ATTACKING
+        _status.value = "deauth ${bssids.size} target(s)"
+        send("CMD:attack:type=deauth,mode=targeted,targets=${bssids.joinToString(",")}")
+    }
+
+    /** Send a raw line the user typed (for probing). Newline is added by transport. */
     suspend fun sendRaw(cmd: String) {
         appendConsole(">> $cmd")
         serial.send(cmd)
     }
 
-    init {
-        // Continuously fold incoming serial lines into state.
-        scope.launch {
-            serial.lines.collect { line -> onLine(line) }
-        }
+    private suspend fun send(line: String) {
+        appendConsole(">> $line")
+        serial.send(line)
     }
 
-    // ---- Commands ----------------------------------------------------------
-
-    /** Passive scan for access points. */
-    suspend fun scanAps() {
-        _aps.value = emptyList()
-        _mode.value = Mode.SCANNING
-        _status.value = "scanning APs"
-        serial.send("scanap")
-    }
-
-    /** Ask the device to dump its current AP list so we can parse it. */
-    suspend fun listAps() = serial.send("list -a")
-
-    suspend fun stop() {
-        _mode.value = Mode.IDLE
-        _status.value = "idle"
-        serial.send("stopscan")
-    }
-
-    /** Select an AP by its list index as a target for sniff/attack. */
-    suspend fun select(index: Int) = serial.send("select -a $index")
-
-    /** Capture EAPOL handshakes (the Pwnagotchi objective) to SD as PCAP. */
-    suspend fun sniffHandshakes() {
-        _mode.value = Mode.SNIFFING
-        _status.value = "sniffing handshakes"
-        serial.send("sniffpwn")
-    }
-
-    /** Capture PMKID to SD as PCAP. */
-    suspend fun sniffPmkid() {
-        _mode.value = Mode.SNIFFING
-        _status.value = "sniffing PMKID"
-        serial.send("sniffpmkid")
-    }
-
-    /**
-     * Targeted deauth against the currently selected AP(s).
-     * AUTHORIZED TESTING ONLY — networks you own or have written permission to test.
-     * Call [select] first. The Agent pairs this with a sniffer to catch the reconnect.
-     */
-    suspend fun deauthSelected() {
-        _mode.value = Mode.ATTACKING
-        _status.value = "deauth (selected)"
-        serial.send("attack -t deauth")
-    }
-
-    suspend fun setChannel(ch: Int) = serial.send("channel -s $ch")
-
-    suspend fun clearList() {
-        serial.send("clearlist -a")
-        _aps.value = emptyList()
-    }
-
-    // ---- Parsing -----------------------------------------------------------
+    // ---- Incoming line handling --------------------------------------------
 
     private fun onLine(line: String) {
-        appendConsole(line)                       // capture everything for the console
-        if (line.startsWith("!STATUS ")) {        // progress, not an error
-            _status.value = line.removePrefix("!STATUS ").trim()
-            return
+        appendConsole(line)
+        when {
+            line.startsWith("!STATUS ") -> _status.value = line.removePrefix("!STATUS ").trim()
+            line.startsWith("!ERR") -> { _mode.value = Mode.ERROR; _status.value = line.removePrefix("!ERR ").trim() }
+            line.startsWith("DATA:AP:") -> parseAp(line.removePrefix("DATA:AP:"))?.let { upsertAp(it) }
+            line.startsWith("STATUS:") -> handleStatus(line.removePrefix("STATUS:"))
+            line.startsWith("ERROR") -> { _mode.value = Mode.ERROR; _status.value = line }
+            // RSP / DATA:STA / DATA:PWN / TIME etc. are shown in the console only (for now)
         }
-        if (line.startsWith("!ERR")) {
-            _mode.value = Mode.ERROR
-            _status.value = line.removePrefix("!ERR ").trim()
-            return
+    }
+
+    /** "code:message" — 1 Ready(done), 2 Busy, 5 Error, 6 Scan complete. */
+    private fun handleStatus(rest: String) {
+        val code = rest.substringBefore(':').toIntOrNull()
+        val msg = rest.substringAfter(':', "")
+        when (code) {
+            1 -> { _mode.value = Mode.IDLE; _status.value = "ready" }
+            2 -> _status.value = "busy"
+            5 -> { _mode.value = Mode.ERROR; _status.value = msg.ifBlank { "error" } }
+            6 -> { _mode.value = Mode.IDLE; _status.value = "scan complete" }
+            else -> if (msg.isNotBlank()) _status.value = msg
         }
-        tryParseAp(line)?.let { upsertAp(it) }
-        // Station parsing omitted from the skeleton; parse it the same manual way.
     }
 
     /**
-     * Parse an AP line WITHOUT a compiled regex. Android's ICU regex engine is
-     * fussy, and a bad pattern in a companion `val` crashes the app at launch,
-     * so we tokenize by hand. Expected shape: "0: MyWifi (-53) [AA:BB:..:FF] 6".
-     * Anything that doesn't fit returns null and is ignored.
+     * Parse "SSID,BSSID,Channel,RSSI,Security" from the right, so an SSID that
+     * itself contains commas still parses. No regex (Android ICU is fussy).
      */
-    private fun tryParseAp(line: String): AccessPoint? = try {
-        val sep = line.indexOfFirst { it == ':' || it == '.' }
-        val index = if (sep > 0) line.substring(0, sep).trim().toIntOrNull() else null
-        if (index == null) null
-        else {
-            val paren = line.indexOf('(')
-            val parenEnd = line.indexOf(')', paren + 1)
-            val rssi = if (paren in 0 until parenEnd)
-                line.substring(paren + 1, parenEnd).trim().toIntOrNull() ?: 0 else 0
-            val lb = line.indexOf('[')
-            val rb = line.indexOf(']', lb + 1)
-            val bssid = if (lb >= 0 && rb > lb) line.substring(lb + 1, rb).trim()
-                        else findMac(line)
-            if (bssid == null) null
-            else {
-                val ssid = if (paren > sep && sep >= 0)
-                    line.substring(sep + 1, paren).trim().ifBlank { "<hidden>" } else "<hidden>"
-                val channel = line.trim().split(' ', '\t', '\n')
-                    .lastOrNull { it.isNotEmpty() && it.all(Char::isDigit) }
-                    ?.toIntOrNull() ?: 0
-                AccessPoint(index, ssid, bssid, channel, rssi)
-            }
-        }
-    } catch (e: Exception) {
-        null
-    }
-
-    /** Find a MAC-shaped token (17 chars, five colons, hex) without regex. */
-    private fun findMac(s: String): String? {
-        for (tok in s.split(' ', '\t', '[', ']', '\n')) {
-            val t = tok.trim()
-            if (t.length == 17 && t.count { it == ':' } == 5 &&
-                t.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' }) return t
-        }
-        return null
+    private fun parseAp(body: String): AccessPoint? {
+        val f = body.split(",")
+        if (f.size < 5) return null
+        val security = f[f.size - 1]
+        val rssi = f[f.size - 2].trim().toIntOrNull() ?: 0
+        val channel = f[f.size - 3].trim().toIntOrNull() ?: 0
+        val bssid = f[f.size - 4].trim()
+        if (bssid.count { it == ':' } != 5) return null
+        val ssid = f.subList(0, f.size - 4).joinToString(",").ifBlank { "<hidden>" }
+        val existing = _aps.value.firstOrNull { it.bssid == bssid }?.index
+        return AccessPoint(existing ?: _aps.value.size, ssid, bssid, channel, rssi)
     }
 
     private fun upsertAp(ap: AccessPoint) {
         val current = _aps.value.toMutableList()
-        val at = current.indexOfFirst { it.index == ap.index }
+        val at = current.indexOfFirst { it.bssid == ap.bssid }
         if (at >= 0) current[at] = ap else current.add(ap)
         _aps.value = current.sortedByDescending { it.rssi }
     }

@@ -90,9 +90,7 @@ class PwnViewModel(private val appContext: Context) : ViewModel() {
 
     fun scanOnce() = viewModelScope.launch {
         marauder.scanAps()
-        delay(6_000)
-        marauder.listAps()
-        delay(500)
+        delay(8_000)
         marauder.stop()
     }
 
