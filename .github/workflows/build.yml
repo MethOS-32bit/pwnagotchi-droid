@@ -3,6 +3,7 @@ name: Build APK
 on:
   push:
     branches: [ master, main, android-app ]
+    tags: [ 'v*' ]          # a version tag builds AND publishes a Release
   pull_request:
     branches: [ master, main, android-app ]
   workflow_dispatch:        # lets you trigger a build by hand from the Actions tab
