@@ -133,7 +133,7 @@ fun FaceScreen(
                 if (!connected) Button(onClick = vm::onConnect) { Text("Connect") }
                 else if (running) Button(onClick = vm::stopAgent) { Text("Stop") }
                 else Button(onClick = vm::startAgent) { Text("Start") }
-                Button(onClick = vm::scanOnce, enabled = connected) { Text("Scan") }
+                Button(onClick = vm::scanOnce, enabled = connected && !running) { Text("Scan") }
                 Button(onClick = onPickLoot) { Text("Loot") }
             }
 
@@ -159,7 +159,7 @@ fun FaceScreen(
                     Text("target: $sel", color = Color(0xFFFFCC66),
                         fontFamily = FontFamily.Monospace, fontSize = 11.sp,
                         modifier = Modifier.weight(1f))
-                    Button(enabled = connected && aggressive, onClick = vm::deauthSelected) {
+                    Button(enabled = connected && aggressive && !running, onClick = vm::deauthSelected) {
                         Text("Deauth target")
                     }
                 }

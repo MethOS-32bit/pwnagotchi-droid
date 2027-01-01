@@ -2,10 +2,13 @@ package com.methos.pwndroid.marauder
 
 import com.methos.pwndroid.serial.SerialTransport
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Speaks the Biscuit BLE/serial line protocol (codehedge Biscuit-Wiki, GATT +
@@ -98,15 +101,17 @@ class MarauderClient(
     }
 
     /** Send a raw line the user typed (for probing). Newline is added by transport. */
-    suspend fun sendRaw(cmd: String) {
-        appendConsole(">> $cmd")
-        serial.send(cmd)
-    }
+    suspend fun sendRaw(cmd: String) = send(cmd)
 
-    private suspend fun send(line: String) {
+    // Serialize all writes + pace them, so commands never flood the BLE link.
+    private val sendMutex = Mutex()
+    private suspend fun send(line: String) = sendMutex.withLock {
         appendConsole(">> $line")
         serial.send(line)
+        delay(SEND_GAP_MS)
     }
+
+    private companion object { const val SEND_GAP_MS = 150L }
 
     // ---- Incoming line handling --------------------------------------------
 

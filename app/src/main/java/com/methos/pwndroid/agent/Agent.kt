@@ -4,6 +4,7 @@ import com.methos.pwndroid.marauder.AccessPoint
 import com.methos.pwndroid.marauder.MarauderClient
 import com.methos.pwndroid.marauder.Mode
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,14 +39,20 @@ class Agent(
     private val _epoch = MutableStateFlow(0)
     val epoch: StateFlow<Int> = _epoch.asStateFlow()
 
+    private var job: Job? = null
+
+    @Synchronized
     fun start() {
-        if (_running.value) return
+        if (job?.isActive == true) return   // already running; ignore double-tap
         _running.value = true
-        scope.launch { loop() }
+        job = scope.launch { loop() }
     }
 
+    @Synchronized
     fun stop() {
         _running.value = false
+        job?.cancel()
+        job = null
         scope.launch { marauder.stop() }
     }
 
