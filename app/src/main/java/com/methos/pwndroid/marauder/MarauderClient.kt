@@ -66,14 +66,16 @@ class MarauderClient(
     }
 
     /**
-     * Targeted deauth against one or more BSSIDs (max 25).
-     * AUTHORIZED TESTING ONLY. Paired with a sniffer to catch the reconnect.
+     * Broadcast deauth to one or more APs (max 25). AUTHORIZED TESTING ONLY.
+     * Biscuit "basic" mode: each target is "BSSID,Channel"; entries joined by ';'.
+     * (targeted mode would be "StationMAC,APBSSID,Channel" once we parse stations.)
      */
-    suspend fun deauth(vararg bssids: String) {
-        if (bssids.isEmpty()) return
+    suspend fun deauth(vararg aps: AccessPoint) {
+        if (aps.isEmpty()) return
         _mode.value = Mode.ATTACKING
-        _status.value = "deauth ${bssids.size} target(s)"
-        send("CMD:attack:type=deauth,mode=targeted,targets=${bssids.joinToString(",")}")
+        _status.value = "deauth ${aps.size} AP(s)"
+        val targets = aps.joinToString(";") { "${it.bssid},${it.channel}" }
+        send("CMD:attack:type=deauth,mode=basic,targets=$targets")
     }
 
     /** Send a raw line the user typed (for probing). Newline is added by transport. */

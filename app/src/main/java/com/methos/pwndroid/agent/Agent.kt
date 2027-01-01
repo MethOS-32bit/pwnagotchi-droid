@@ -65,7 +65,7 @@ class Agent(
             if (aggressive) {
                 // Deauth the target to knock clients off; the sniffer above
                 // catches the EAPOL frames when they reconnect.
-                marauder.deauth(target.bssid)
+                marauder.deauth(target)
                 delay(DEAUTH_MS)
             }
             delay(SNIFF_MS)
