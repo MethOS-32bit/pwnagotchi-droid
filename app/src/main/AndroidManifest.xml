@@ -19,7 +19,7 @@
         android:allowBackup="true"
         android:label="pwnagotchi-droid"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Material3.DynamicColors.DayNight">
+        android:theme="@style/Theme.PwnDroid">
 
         <activity
             android:name=".MainActivity"

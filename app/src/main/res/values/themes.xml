@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Compose supplies its own Material3 theming in FaceScreen, so the Android
+      XML theme just needs to be a no-action-bar shell. Parenting on the
+      framework Material theme avoids pulling in the Material XML library.
+    -->
+    <style name="Theme.PwnDroid" parent="android:Theme.Material.NoActionBar" />
+</resources>
