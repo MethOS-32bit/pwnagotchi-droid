@@ -29,6 +29,9 @@ class Agent(
 ) {
     private val visited = mutableSetOf<String>() // bssids we've worked this session
 
+    /** When set (user tapped an AP), the loop focuses this BSSID instead of roaming. */
+    var focusBssid: String? = null
+
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running.asStateFlow()
 
@@ -76,10 +79,15 @@ class Agent(
         marauder.stop()
     }
 
-    /** Strongest AP we haven't worked yet this session. Replace with a model. */
-    private fun chooseTarget(aps: List<AccessPoint>): AccessPoint? =
-        aps.filter { it.bssid !in visited && it.bssid.isNotBlank() }
+    /**
+     * If the user pinned a target, always work it; otherwise the strongest AP we
+     * haven't worked yet this session. (Replace with a model for real RL.)
+     */
+    private fun chooseTarget(aps: List<AccessPoint>): AccessPoint? {
+        focusBssid?.let { f -> return aps.firstOrNull { it.bssid == f } }
+        return aps.filter { it.bssid !in visited && it.bssid.isNotBlank() }
             .maxByOrNull { it.rssi }
+    }
 
     companion object {
         private const val SCAN_MS = 6_000L

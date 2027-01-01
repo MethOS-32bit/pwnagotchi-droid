@@ -1,6 +1,7 @@
 package com.methos.pwndroid.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -148,8 +149,21 @@ fun FaceScreen(
                     items(loot) { l -> LootRow(l) }
                 }
             }
+            val selected by vm.selectedBssid.collectAsStateWithLifecycle()
+            // Pinned-target row + manual deauth (authorized only).
+            selected?.let { sel ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("target: $sel", color = Color(0xFFFFCC66),
+                        fontFamily = FontFamily.Monospace, fontSize = 11.sp,
+                        modifier = Modifier.weight(1f))
+                    Button(enabled = connected && aggressive, onClick = vm::deauthSelected) {
+                        Text("Deauth target")
+                    }
+                }
+            }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 140.dp)) {
-                items(aps) { ap -> ApRow(ap) }
+                items(aps) { ap -> ApRow(ap, ap.bssid == selected) { vm.selectAp(ap.bssid) } }
             }
 
             // ---- Raw console + command box (probe the device) ----
@@ -217,10 +231,15 @@ fun FaceScreen(
 }
 
 @Composable
-private fun ApRow(ap: AccessPoint) {
+private fun ApRow(ap: AccessPoint, selected: Boolean, onClick: () -> Unit) {
     Text(
-        "%2d %-18s %4ddBm ch%-3d %s".format(ap.index, ap.ssid.take(18), ap.rssi, ap.channel, ap.bssid),
-        color = Color(0xFFDDDDDD), fontFamily = FontFamily.Monospace, fontSize = 11.sp,
+        (if (selected) "▸ " else "  ") +
+            "%-18s %4ddBm ch%-3d %s".format(ap.ssid.take(18), ap.rssi, ap.channel, ap.bssid),
+        color = if (selected) Color(0xFFFFCC66) else Color(0xFFDDDDDD),
+        fontFamily = FontFamily.Monospace, fontSize = 11.sp,
+        modifier = Modifier.fillMaxWidth()
+            .background(if (selected) Color(0xFF2A2A1A) else Color.Transparent)
+            .clickable { onClick() }.padding(vertical = 2.dp),
     )
 }
 

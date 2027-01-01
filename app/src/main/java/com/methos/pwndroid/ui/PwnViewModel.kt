@@ -38,6 +38,7 @@ class PwnViewModel(private val appContext: Context) : ViewModel() {
     val aggressive = MutableStateFlow(false)
     val useBle = MutableStateFlow(false)
     val loot = MutableStateFlow<List<Loot>>(emptyList())
+    val selectedBssid = MutableStateFlow<String?>(null)
 
     // Device picker state
     val bleDevices = MutableStateFlow<List<BleScanner.Found>>(emptyList())
@@ -98,6 +99,20 @@ class PwnViewModel(private val appContext: Context) : ViewModel() {
     fun setAggressive(on: Boolean) {
         aggressive.value = on
         agent.aggressive = on
+    }
+
+    /** Tap an AP to pin it as the target; tap again to clear. */
+    fun selectAp(bssid: String) {
+        val next = if (selectedBssid.value == bssid) null else bssid
+        selectedBssid.value = next
+        agent.focusBssid = next
+    }
+
+    /** Deauth just the pinned AP (authorized targets only; gated by the toggle). */
+    fun deauthSelected() = viewModelScope.launch {
+        if (!aggressive.value) return@launch
+        val b = selectedBssid.value ?: return@launch
+        accessPoints.value.firstOrNull { it.bssid == b }?.let { marauder.deauth(it) }
     }
 
     fun indexLoot(treeUri: Uri) = viewModelScope.launch {
