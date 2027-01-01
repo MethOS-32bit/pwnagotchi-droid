@@ -124,7 +124,7 @@ class MarauderClient(
         // index:   ^^                                         channel
         //        ssid   rssi            bssid
         private val LINE_AP = Regex(
-            """^\s*(\d+)\s*[:.]\s*(.*?)\s*\(\s*(-?\d+)\s*\)\s*\[?([0-9A-Fa-f:]{17})]?\s*(\d+)?"""
+            """^\s*(\d+)\s*[:.]\s*(.*?)\s*\(\s*(-?\d+)\s*\)\s*\[?([0-9A-Fa-f:]{17})\]?\s*(\d+)?"""
         )
     }
 }
