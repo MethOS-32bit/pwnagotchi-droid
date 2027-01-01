@@ -55,7 +55,8 @@ class BleSerialService(
     private val adapter get() = btManager.adapter
 
     private var gatt: BluetoothGatt? = null
-    private var rx: BluetoothGattCharacteristic? = null
+    private var rx: BluetoothGattCharacteristic? = null   // we WRITE here
+    private var txUuid: UUID? = null                       // we get NOTIFYs from here
     private var mtu = 20
     private val pending = StringBuilder()
 
@@ -122,20 +123,45 @@ class BleSerialService(
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, st: Int) {
-            val svc = g.getService(NUS_SERVICE)
-            if (svc == null) {
-                // Tell the user exactly what this device offers, so we can adapt.
-                val uuids = g.services.joinToString(", ") { it.uuid.toString().substring(4, 8) }
-                Log.w(TAG, "No NUS. Services: ${g.services.map { it.uuid }}")
-                emitError("No serial (NUS) service. This device exposes: [$uuids]. " +
-                          "It may not support BLE serial — try the USB link.")
+            // Log every characteristic + properties so we can see the real layout.
+            for (s in g.services) for (c in s.characteristics) {
+                Log.d(TAG, "svc ${s.uuid} char ${c.uuid} props=${props(c.properties)}")
+            }
+
+            // Prefer the proper Nordic UART pair if present.
+            var write = g.getService(NUS_SERVICE)?.getCharacteristic(NUS_RX)
+            var notify = g.getService(NUS_SERVICE)?.getCharacteristic(NUS_TX)
+
+            // Otherwise auto-detect: a writable char + a notify/indicate char,
+            // preferring custom (128-bit) services over standard 0000xxxx ones.
+            if (write == null || notify == null) {
+                val chars = g.services
+                    .sortedByDescending { isCustom(it.uuid) }
+                    .flatMap { it.characteristics }
+                write = chars.firstOrNull {
+                    it.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE or
+                        BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                }
+                notify = chars.firstOrNull {
+                    it.properties and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or
+                        BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+                }
+            }
+
+            if (write == null || notify == null) {
+                val dump = g.services.joinToString(" | ") { s ->
+                    s.uuid.toString().take(8) + "→" +
+                    s.characteristics.joinToString(",") { it.uuid.toString().take(8) + props(it.properties) }
+                }
+                Log.w(TAG, "No serial pair. $dump")
+                emitError("No BLE serial pair found. Layout: $dump. Likely USB-only — use the USB link.")
                 return
             }
-            rx = svc.getCharacteristic(NUS_RX)
-            val tx = svc.getCharacteristic(NUS_TX)
-            if (rx == null || tx == null) { emitError("NUS present but RX/TX missing."); return }
-            g.setCharacteristicNotification(tx, true)
-            val d = tx.getDescriptor(CCCD)
+
+            rx = write
+            txUuid = notify.uuid
+            g.setCharacteristicNotification(notify, true)
+            val d = notify.getDescriptor(CCCD)
             if (d != null) {
                 if (Build.VERSION.SDK_INT >= 33) {
                     g.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
@@ -145,19 +171,34 @@ class BleSerialService(
                 }
             }
             _connected.value = true
-            status("ready")
+            status("ready (w:${write.uuid.toString().take(8)} n:${notify.uuid.toString().take(8)})")
         }
 
         // API 33+ delivers notifications here (value passed in).
         override fun onCharacteristicChanged(
             g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray
-        ) { if (ch.uuid == NUS_TX) feed(value) }
+        ) { if (ch.uuid == txUuid) feed(value) }
 
         // Legacy delivery (pre-33).
         @Suppress("DEPRECATION")
         override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic) {
-            if (Build.VERSION.SDK_INT < 33 && ch.uuid == NUS_TX) feed(ch.value ?: return)
+            if (Build.VERSION.SDK_INT < 33 && ch.uuid == txUuid) feed(ch.value ?: return)
         }
+    }
+
+    /** True for a vendor 128-bit UUID (not a standard 0000xxxx-…-5f9b34fb one). */
+    private fun isCustom(u: UUID): Boolean =
+        !u.toString().endsWith("0000-1000-8000-00805f9b34fb")
+
+    /** Short property string like "WNi" (Write/Notify/indicate) for logging. */
+    private fun props(p: Int): String {
+        val sb = StringBuilder("[")
+        if (p and BluetoothGattCharacteristic.PROPERTY_READ != 0) sb.append("R")
+        if (p and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) sb.append("W")
+        if (p and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE != 0) sb.append("w")
+        if (p and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) sb.append("N")
+        if (p and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) sb.append("I")
+        return sb.append("]").toString()
     }
 
     private fun feed(bytes: ByteArray) {
