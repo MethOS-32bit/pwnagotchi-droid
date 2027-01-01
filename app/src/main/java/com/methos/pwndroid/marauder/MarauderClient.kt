@@ -154,10 +154,19 @@ class MarauderClient(
         return AccessPoint(existing ?: _aps.value.size, ssid, bssid, channel, rssi)
     }
 
-    /** "Beacons,Probes,Deauths,Data,EAPOL,MinRSSI,MaxRSSI" — we want the EAPOL field. */
+    /**
+     * "Beacons,Probes,Deauths,Data,EAPOL,MinRSSI,MaxRSSI". The device's EAPOL is
+     * cumulative per monitor session and RESETS when a new packetcount starts, so
+     * we accumulate deltas into a session total that only grows.
+     */
+    private var lastEapol = 0
     private fun parseStats(body: String) {
         val f = body.split(",")
-        if (f.size >= 5) f[4].trim().toIntOrNull()?.let { _eapol.value = it }
+        if (f.size < 5) return
+        val v = f[4].trim().toIntOrNull() ?: return
+        val delta = if (v >= lastEapol) v - lastEapol else v  // v<last => counter reset
+        if (delta > 0) _eapol.value = _eapol.value + delta
+        lastEapol = v
     }
 
     /** "Name,MAC,Channel,RSSI,Identity,Pwnd" — a detected Pwnagotchi peer. */
