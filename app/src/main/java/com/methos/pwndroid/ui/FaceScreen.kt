@@ -51,6 +51,7 @@ fun FaceScreen(
     vm: PwnViewModel,
     onEnsureBlePerms: () -> Unit,
     onPickLoot: () -> Unit,
+    onExportLog: () -> Unit,
 ) {
     val connected by vm.connected.collectAsStateWithLifecycle()
     val mode by vm.mode.collectAsStateWithLifecycle()
@@ -154,8 +155,14 @@ fun FaceScreen(
             // ---- Raw console + command box (probe the device) ----
             val console by vm.console.collectAsStateWithLifecycle()
             var cmd by remember { mutableStateOf("") }
-            Text("console", color = Color(0xFF66FF99),
-                fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("console", color = Color(0xFF66FF99),
+                    fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                TextButton(onClick = onExportLog, enabled = console.isNotEmpty()) {
+                    Text("Export log", fontSize = 12.sp)
+                }
+            }
             LazyColumn(
                 Modifier.fillMaxWidth().heightIn(max = 180.dp).background(Color(0xFF0C0C0C)).padding(6.dp),
                 reverseLayout = true,

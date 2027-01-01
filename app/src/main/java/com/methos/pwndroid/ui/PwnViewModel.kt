@@ -10,6 +10,7 @@ import com.methos.pwndroid.marauder.Loot
 import com.methos.pwndroid.marauder.MarauderClient
 import com.methos.pwndroid.serial.BleScanner
 import com.methos.pwndroid.serial.RoutingTransport
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -105,6 +106,15 @@ class PwnViewModel(private val appContext: Context) : ViewModel() {
 
     /** Send a raw command the user typed in the console box. */
     fun sendCommand(text: String) = viewModelScope.launch { marauder.sendRaw(text) }
+
+    /** Write the whole console log to the file the user picked. */
+    fun exportConsole(uri: Uri) = viewModelScope.launch(Dispatchers.IO) {
+        runCatching {
+            appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(console.value.joinToString("\n").toByteArray())
+            }
+        }
+    }
 
     override fun onCleared() {
         agent.stop()

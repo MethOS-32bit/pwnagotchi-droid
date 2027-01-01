@@ -38,6 +38,12 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    // "Save As" document picker -> write the console log to the chosen file.
+    private val saveLog =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+            if (uri != null) vm.exportConsole(uri)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -53,6 +59,7 @@ class MainActivity : ComponentActivity() {
                 vm = vm,
                 onEnsureBlePerms = { requestPerms.launch(blePerms) },
                 onPickLoot = { pickTree.launch(null) },
+                onExportLog = { saveLog.launch("pwnagotchi-log-${System.currentTimeMillis()}.txt") },
             )
         }
     }

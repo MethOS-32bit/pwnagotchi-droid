@@ -34,7 +34,7 @@ class MarauderClient(
 
     private fun appendConsole(s: String) {
         val next = _console.value + s
-        _console.value = if (next.size > 200) next.takeLast(200) else next
+        _console.value = if (next.size > 1000) next.takeLast(1000) else next
     }
 
     init {
