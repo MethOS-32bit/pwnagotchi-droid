@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      USB VID/PIDs of common ESP32 USB-to-UART bridges. The Biscuit Ultra will
+      enumerate as one of these depending on its chip. Check with `lsusb` (or the
+      usb-serial-for-android probe) and trim to the one yours reports.
+    -->
+    <!-- Silicon Labs CP210x -->
+    <usb-device vendor-id="4292" product-id="60000" />
+    <!-- CH340 / CH341 (WCH) -->
+    <usb-device vendor-id="6790" product-id="29987" />
+    <!-- FTDI FT232 -->
+    <usb-device vendor-id="1027" product-id="24577" />
+    <!-- Espressif native USB CDC (ESP32-S3 / C5) -->
+    <usb-device vendor-id="12346" product-id="4097" />
+</resources>

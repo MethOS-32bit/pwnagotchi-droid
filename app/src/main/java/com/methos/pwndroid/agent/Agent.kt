@@ -1,0 +1,94 @@
+package com.methos.pwndroid.agent
+
+import com.methos.pwndroid.marauder.AccessPoint
+import com.methos.pwndroid.marauder.MarauderClient
+import com.methos.pwndroid.marauder.Mode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * The "brain". Pwnagotchi uses reinforcement learning; this is the honest
+ * starting point: a simple rule-based loop that scans, picks the strongest
+ * unvisited AP, sniffs, and (optionally) deauths to provoke a handshake.
+ *
+ * Swap [chooseTarget] for a TF-Lite policy later if you want the RL flavor —
+ * the loop structure stays the same.
+ *
+ * [aggressive] gates deauth. Default OFF: the agent only listens. Turn it on
+ * only for networks you are authorized to test.
+ */
+class Agent(
+    private val marauder: MarauderClient,
+    private val scope: CoroutineScope,
+    var aggressive: Boolean = false,
+) {
+    private val visited = mutableSetOf<String>() // bssids we've worked this session
+
+    private val _running = MutableStateFlow(false)
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+
+    private val _epoch = MutableStateFlow(0)
+    val epoch: StateFlow<Int> = _epoch.asStateFlow()
+
+    fun start() {
+        if (_running.value) return
+        _running.value = true
+        scope.launch { loop() }
+    }
+
+    fun stop() {
+        _running.value = false
+        scope.launch { marauder.stop() }
+    }
+
+    private suspend fun loop() {
+        while (scope.isActive && _running.value) {
+            _epoch.value += 1
+
+            marauder.scanAps()
+            delay(SCAN_MS)
+            marauder.listAps()
+            delay(500)
+            marauder.stop()
+
+            val target = chooseTarget(marauder.accessPoints.value)
+            if (target == null) {
+                delay(IDLE_MS)
+                continue
+            }
+
+            marauder.select(target.index)
+            marauder.setChannel(target.channel)
+            marauder.sniffHandshakes()
+
+            if (aggressive) {
+                // Deauth briefly to knock the client off; the sniffer above
+                // catches the EAPOL frames when it reconnects.
+                marauder.deauthSelected()
+                delay(DEAUTH_MS)
+            }
+            delay(SNIFF_MS)
+            marauder.stop()
+
+            visited += target.bssid
+        }
+        marauder.stop()
+    }
+
+    /** Strongest AP we haven't worked yet this session. Replace with a model. */
+    private fun chooseTarget(aps: List<AccessPoint>): AccessPoint? =
+        aps.filter { it.bssid !in visited && it.bssid.isNotBlank() }
+            .maxByOrNull { it.rssi }
+
+    companion object {
+        private const val SCAN_MS = 6_000L
+        private const val SNIFF_MS = 8_000L
+        private const val DEAUTH_MS = 2_000L
+        private const val IDLE_MS = 4_000L
+    }
+}
