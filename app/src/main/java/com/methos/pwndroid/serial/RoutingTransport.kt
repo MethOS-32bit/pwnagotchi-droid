@@ -24,6 +24,7 @@ class RoutingTransport(
 
     var kind: Kind = Kind.USB
     var bleNameMatch: String = "Marauder"
+    var bleAddress: String? = null   // set by the device picker; null = scan by name
 
     private var delegate: SerialTransport? = null
 
@@ -37,7 +38,7 @@ class RoutingTransport(
         delegate?.disconnect()
         val d: SerialTransport = when (kind) {
             Kind.USB -> SerialService(context, scope)
-            Kind.BLE -> BleSerialService(context, scope, bleNameMatch)
+            Kind.BLE -> BleSerialService(context, scope, bleNameMatch, bleAddress)
         }
         delegate = d
         scope.launch { d.lines.collect { _lines.emit(it) } }

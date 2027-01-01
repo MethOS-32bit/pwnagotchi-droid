@@ -40,6 +40,7 @@ class BleSerialService(
     private val context: Context,
     private val scope: CoroutineScope,
     private val nameMatch: String = "Marauder",
+    private val address: String? = null,   // if set (from the picker), connect directly
 ) : SerialTransport {
 
     companion object {
@@ -65,6 +66,15 @@ class BleSerialService(
     override val lines: SharedFlow<String> = _lines.asSharedFlow()
 
     override fun connect() {
+        // Picker path: we already know which device — connect straight to it.
+        address?.let { addr ->
+            val dev = adapter?.getRemoteDevice(addr) ?: run {
+                emitError("Bad BLE address."); return
+            }
+            openGatt(dev)
+            return
+        }
+        // Fallback path: scan for a device whose name matches.
         val scanner = adapter?.bluetoothLeScanner ?: run {
             emitError("Bluetooth off or unavailable."); return
         }

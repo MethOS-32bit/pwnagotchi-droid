@@ -36,9 +36,11 @@ permission** to test. Same basis Pwnagotchi and ESP32 Marauder ship on. The
 - `ui/` — `PwnViewModel` wires it together; `FaceScreen` renders face + APs + loot.
 
 ### Using BLE instead of USB
-Flip the **link** switch to BLE before connecting (it requests BLUETOOTH_SCAN /
-BLUETOOTH_CONNECT). It scans for a device whose advertised name contains
-"Marauder" — change `bleNameMatch` if your Biscuit advertises differently.
+Default link is **USB-OTG** (the surest path for the Biscuit). To go wireless,
+flip the **link** switch to BLE (it requests BLUETOOTH_SCAN / BLUETOOTH_CONNECT),
+then tap **Connect** — it scans and shows a **device picker** so you tap your
+Biscuit by name, instead of guessing its advertised name. If the picker finds
+nothing, the Biscuit likely doesn't expose a BLE serial (NUS) interface; use USB.
 
 ### Loading loot
 Tap **Load loot**, pick the Biscuit's SD card (or an OTG card reader) with the
