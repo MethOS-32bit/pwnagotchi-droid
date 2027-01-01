@@ -11,6 +11,8 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.Context
+import android.os.Build
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -25,28 +27,26 @@ import java.util.UUID
 
 /**
  * Wireless transport over Marauder's BLE serial (Nordic UART Service / NUS).
- * Same contract as the USB [SerialService] — swap it into PwnViewModel and the
- * rest of the app is unchanged.
+ * Reports progress through [lines] as "!STATUS …" so the UI shows what's
+ * happening, and on failure lists the services the device DOES expose so we can
+ * adapt if the Biscuit uses non-NUS UUIDs.
  *
- * Requires runtime permissions BLUETOOTH_SCAN + BLUETOOTH_CONNECT (API 31+).
- * Request them in the Activity BEFORE calling [connect].
- *
- * It scans for a device whose name contains [nameMatch] (default "Marauder";
- * set to "Biscuit" or your unit's advertised name), connects, enables TX
- * notifications, and chunks writes to the negotiated MTU.
+ * Uses the API-33+ GATT calls on new Android (this matters on Android 13+,
+ * where the old value-setter calls are unreliable) and the legacy calls below.
  */
 @SuppressLint("MissingPermission")
 class BleSerialService(
     private val context: Context,
     private val scope: CoroutineScope,
     private val nameMatch: String = "Marauder",
-    private val address: String? = null,   // if set (from the picker), connect directly
+    private val address: String? = null,
 ) : SerialTransport {
 
     companion object {
+        private const val TAG = "BleSerial"
         private val NUS_SERVICE = UUID.fromString("6e400001-b5a3-f393-e0a9-e50e24dcca9e")
-        private val NUS_RX       = UUID.fromString("6e400002-b5a3-f393-e0a9-e50e24dcca9e") // phone -> device (write)
-        private val NUS_TX       = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e") // device -> phone (notify)
+        private val NUS_RX       = UUID.fromString("6e400002-b5a3-f393-e0a9-e50e24dcca9e")
+        private val NUS_TX       = UUID.fromString("6e400003-b5a3-f393-e0a9-e50e24dcca9e")
         private val CCCD         = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
         private const val SCAN_TIMEOUT_MS = 12_000L
     }
@@ -56,8 +56,8 @@ class BleSerialService(
 
     private var gatt: BluetoothGatt? = null
     private var rx: BluetoothGattCharacteristic? = null
-    private var mtu = 20                    // ATT default payload until negotiated
-    private val pending = StringBuilder()   // line reassembly buffer
+    private var mtu = 20
+    private val pending = StringBuilder()
 
     private val _connected = MutableStateFlow(false)
     override val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -66,25 +66,20 @@ class BleSerialService(
     override val lines: SharedFlow<String> = _lines.asSharedFlow()
 
     override fun connect() {
-        // Picker path: we already know which device — connect straight to it.
         address?.let { addr ->
-            val dev = adapter?.getRemoteDevice(addr) ?: run {
-                emitError("Bad BLE address."); return
-            }
+            val dev = adapter?.getRemoteDevice(addr) ?: run { emitError("Bad BLE address."); return }
+            status("connecting to ${dev.name ?: addr} …")
             openGatt(dev)
             return
         }
-        // Fallback path: scan for a device whose name matches.
-        val scanner = adapter?.bluetoothLeScanner ?: run {
-            emitError("Bluetooth off or unavailable."); return
-        }
-        emitError("scanning for \"$nameMatch\"…")  // informational line for the status bar
+        val scanner = adapter?.bluetoothLeScanner ?: run { emitError("Bluetooth off or unavailable."); return }
+        status("scanning for \"$nameMatch\" …")
         scanner.startScan(scanCallback)
         scope.launch {
             kotlinx.coroutines.delay(SCAN_TIMEOUT_MS)
-            if (!_connected.value) {
+            if (!_connected.value && gatt == null) {
                 scanner.stopScan(scanCallback)
-                if (gatt == null) emitError("No \"$nameMatch\" device found over BLE.")
+                emitError("No \"$nameMatch\" device found over BLE.")
             }
         }
     }
@@ -94,6 +89,7 @@ class BleSerialService(
             val name = result.device.name ?: result.scanRecord?.deviceName ?: return
             if (!name.contains(nameMatch, ignoreCase = true)) return
             adapter?.bluetoothLeScanner?.stopScan(this)
+            status("connecting to $name …")
             openGatt(result.device)
         }
         override fun onScanFailed(errorCode: Int) = emitError("BLE scan failed ($errorCode).")
@@ -104,35 +100,66 @@ class BleSerialService(
     }
 
     private val gattCallback = object : BluetoothGattCallback() {
-        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-            if (newState == BluetoothProfile.STATE_CONNECTED) {
-                g.requestMtu(247)           // ask for a big MTU; discovery follows onMtuChanged
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                _connected.value = false
+        override fun onConnectionStateChange(g: BluetoothGatt, st: Int, newState: Int) {
+            Log.d(TAG, "connState st=$st new=$newState")
+            when (newState) {
+                BluetoothProfile.STATE_CONNECTED -> {
+                    status("connected, negotiating …")
+                    g.requestMtu(247)
+                }
+                BluetoothProfile.STATE_DISCONNECTED -> {
+                    _connected.value = false
+                    if (st != BluetoothGatt.GATT_SUCCESS)
+                        emitError("BLE disconnected (status $st).")
+                }
             }
         }
-        override fun onMtuChanged(g: BluetoothGatt, newMtu: Int, status: Int) {
+
+        override fun onMtuChanged(g: BluetoothGatt, newMtu: Int, st: Int) {
             mtu = (newMtu - 3).coerceAtLeast(20)
+            status("discovering services …")
             g.discoverServices()
         }
-        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            val svc = g.getService(NUS_SERVICE) ?: run { emitError("NUS service not found."); return }
+
+        override fun onServicesDiscovered(g: BluetoothGatt, st: Int) {
+            val svc = g.getService(NUS_SERVICE)
+            if (svc == null) {
+                // Tell the user exactly what this device offers, so we can adapt.
+                val uuids = g.services.joinToString(", ") { it.uuid.toString().substring(4, 8) }
+                Log.w(TAG, "No NUS. Services: ${g.services.map { it.uuid }}")
+                emitError("No serial (NUS) service. This device exposes: [$uuids]. " +
+                          "It may not support BLE serial — try the USB link.")
+                return
+            }
             rx = svc.getCharacteristic(NUS_RX)
-            val tx = svc.getCharacteristic(NUS_TX) ?: run { emitError("NUS TX not found."); return }
+            val tx = svc.getCharacteristic(NUS_TX)
+            if (rx == null || tx == null) { emitError("NUS present but RX/TX missing."); return }
             g.setCharacteristicNotification(tx, true)
-            tx.getDescriptor(CCCD)?.let { d ->
-                d.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                g.writeDescriptor(d)
+            val d = tx.getDescriptor(CCCD)
+            if (d != null) {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    g.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    run { d.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE; g.writeDescriptor(d) }
+                }
             }
             _connected.value = true
+            status("ready")
         }
+
+        // API 33+ delivers notifications here (value passed in).
+        override fun onCharacteristicChanged(
+            g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray
+        ) { if (ch.uuid == NUS_TX) feed(value) }
+
+        // Legacy delivery (pre-33).
+        @Suppress("DEPRECATION")
         override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic) {
-            if (ch.uuid != NUS_TX) return
-            feed(ch.value ?: return)
+            if (Build.VERSION.SDK_INT < 33 && ch.uuid == NUS_TX) feed(ch.value ?: return)
         }
     }
 
-    /** Reassemble notification chunks into whole lines. */
     private fun feed(bytes: ByteArray) {
         pending.append(String(bytes, Charsets.UTF_8))
         var idx = pending.indexOf("\n")
@@ -151,9 +178,17 @@ class BleSerialService(
         var off = 0
         while (off < payload.size) {
             val end = minOf(off + mtu, payload.size)
-            c.value = payload.copyOfRange(off, end)
-            c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            g.writeCharacteristic(c)
+            val chunk = payload.copyOfRange(off, end)
+            if (Build.VERSION.SDK_INT >= 33) {
+                g.writeCharacteristic(c, chunk, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+            } else {
+                @Suppress("DEPRECATION")
+                run {
+                    c.value = chunk
+                    c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                    g.writeCharacteristic(c)
+                }
+            }
             off = end
         }
     }
@@ -164,5 +199,6 @@ class BleSerialService(
         _connected.value = false
     }
 
+    private fun status(msg: String) { scope.launch { _lines.emit("!STATUS $msg") } }
     private fun emitError(msg: String) { scope.launch { _lines.emit("!ERR $msg") } }
 }

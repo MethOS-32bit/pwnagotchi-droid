@@ -94,6 +94,10 @@ class MarauderClient(
     // ---- Parsing -----------------------------------------------------------
 
     private fun onLine(line: String) {
+        if (line.startsWith("!STATUS ")) {       // progress, not an error
+            _status.value = line.removePrefix("!STATUS ").trim()
+            return
+        }
         if (line.startsWith("!ERR")) {
             _mode.value = Mode.ERROR
             _status.value = line.removePrefix("!ERR ").trim()
