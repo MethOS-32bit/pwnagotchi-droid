@@ -15,11 +15,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Divider
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -143,8 +147,35 @@ fun FaceScreen(
                     items(loot) { l -> LootRow(l) }
                 }
             }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 160.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 140.dp)) {
                 items(aps) { ap -> ApRow(ap) }
+            }
+
+            // ---- Raw console + command box (probe the device) ----
+            val console by vm.console.collectAsStateWithLifecycle()
+            var cmd by remember { mutableStateOf("") }
+            Text("console", color = Color(0xFF66FF99),
+                fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            LazyColumn(
+                Modifier.fillMaxWidth().heightIn(max = 180.dp).background(Color(0xFF0C0C0C)).padding(6.dp),
+                reverseLayout = true,
+            ) {
+                items(console.asReversed()) { lineText ->
+                    Text(lineText, color = Color(0xFF9EFF9E),
+                        fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = cmd, onValueChange = { cmd = it },
+                    singleLine = true, modifier = Modifier.weight(1f),
+                    label = { Text("command (e.g. scanap)") },
+                )
+                Button(
+                    enabled = connected && cmd.isNotBlank(),
+                    onClick = { vm.sendCommand(cmd.trim()); cmd = "" },
+                ) { Text("Send") }
             }
         }
     }

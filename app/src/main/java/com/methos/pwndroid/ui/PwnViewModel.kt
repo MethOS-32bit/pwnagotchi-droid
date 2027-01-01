@@ -32,6 +32,7 @@ class PwnViewModel(private val appContext: Context) : ViewModel() {
     val accessPoints = marauder.accessPoints
     val running = agent.running
     val epoch = agent.epoch
+    val console = marauder.console
 
     val aggressive = MutableStateFlow(false)
     val useBle = MutableStateFlow(false)
@@ -103,6 +104,9 @@ class PwnViewModel(private val appContext: Context) : ViewModel() {
     fun indexLoot(treeUri: Uri) = viewModelScope.launch {
         loot.value = pcap.index(treeUri)
     }
+
+    /** Send a raw command the user typed in the console box. */
+    fun sendCommand(text: String) = viewModelScope.launch { marauder.sendRaw(text) }
 
     override fun onCleared() {
         agent.stop()

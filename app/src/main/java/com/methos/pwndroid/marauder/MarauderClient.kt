@@ -30,6 +30,21 @@ class MarauderClient(
     private val _status = MutableStateFlow("booting…")
     val status: StateFlow<String> = _status.asStateFlow()
 
+    /** Raw console: everything sent (>> …) and received, for probing the device. */
+    private val _console = MutableStateFlow<List<String>>(emptyList())
+    val console: StateFlow<List<String>> = _console.asStateFlow()
+
+    private fun appendConsole(s: String) {
+        val next = _console.value + s
+        _console.value = if (next.size > 200) next.takeLast(200) else next
+    }
+
+    /** Send an arbitrary command typed by the user (for reverse-engineering BLE). */
+    suspend fun sendRaw(cmd: String) {
+        appendConsole(">> $cmd")
+        serial.send(cmd)
+    }
+
     init {
         // Continuously fold incoming serial lines into state.
         scope.launch {
@@ -94,7 +109,8 @@ class MarauderClient(
     // ---- Parsing -----------------------------------------------------------
 
     private fun onLine(line: String) {
-        if (line.startsWith("!STATUS ")) {       // progress, not an error
+        appendConsole(line)                       // capture everything for the console
+        if (line.startsWith("!STATUS ")) {        // progress, not an error
             _status.value = line.removePrefix("!STATUS ").trim()
             return
         }
